@@ -20,6 +20,10 @@ export default function Dashboard({ onLogout }) {
   const [commissions, setCommissions] = useState(null); // null = server has no commission data
   const [historyFor, setHistoryFor] = useState(null);   // the worker whose payments are open
   const [history, setHistory] = useState([]);
+  const [resetRole, setResetRole] = useState('worker');
+  const [resetPhone, setResetPhone] = useState('');
+  const [resetResult, setResetResult] = useState(null); // { code, name, role, expiresInMinutes }
+  const [resetBusy, setResetBusy] = useState(false);
 
   useEffect(() => {
     fetchData();
@@ -184,6 +188,24 @@ export default function Dashboard({ onLogout }) {
       }
     } finally {
       setBusyId(null);
+    }
+  };
+
+  // Support-assisted password reset: check the caller's identity first, then read them the code.
+  const createResetCode = async (e) => {
+    e.preventDefault();
+    setError(''); setNotice(''); setResetResult(null);
+    if (!resetPhone.trim()) { setError('Enter the phone number of the account.'); return; }
+    setResetBusy(true);
+    try {
+      const res = await api.post('/admin/password-reset', { role: resetRole, phone: resetPhone.trim() });
+      setResetResult(res.data);
+    } catch (err) {
+      if (err.response?.status !== 401) {
+        setError(err.response?.data?.message || 'Could not create a reset code.');
+      }
+    } finally {
+      setResetBusy(false);
     }
   };
 
@@ -509,6 +531,38 @@ export default function Dashboard({ onLogout }) {
           </div>
         )}
 
+        {/* Password reset for users who call support */}
+        <div style={styles.card}>
+          <h2 style={styles.cardTitle}>🔑 Password reset</h2>
+          <p style={styles.subNote}>
+            When someone calls because they forgot their password, first make sure it is really them
+            (name, what they booked, CNIC last 4 for workers). Then create a code and read it out.
+            They enter it in the app under "Password bhool gaye?". The code works once, for 30 minutes.
+          </p>
+          <form onSubmit={createResetCode} style={styles.resetForm}>
+            <select value={resetRole} onChange={(e) => setResetRole(e.target.value)} style={styles.resetInput}>
+              <option value="worker">Worker</option>
+              <option value="customer">Customer</option>
+            </select>
+            <input
+              value={resetPhone}
+              onChange={(e) => setResetPhone(e.target.value)}
+              placeholder="Phone, e.g. 03111234567"
+              style={{ ...styles.resetInput, flex: 1 }}
+            />
+            <button type="submit" disabled={resetBusy} style={styles.verifyBtn}>
+              {resetBusy ? 'Creating…' : 'Create code'}
+            </button>
+          </form>
+          {resetResult && (
+            <div style={styles.resetCodeBox}>
+              Code for {resetResult.name} ({resetResult.role}):{' '}
+              <span style={styles.resetCode}>{resetResult.code}</span>
+              <div style={styles.muted}>Valid for {resetResult.expiresInMinutes} minutes, one use only.</div>
+            </div>
+          )}
+        </div>
+
         {/* Recent Bookings */}
         <div style={styles.card}>
           <h2 style={styles.cardTitle}>📋 Recent Bookings</h2>
@@ -622,6 +676,31 @@ const styles = {
     borderRadius: '8px',
     marginBottom: '16px',
     fontSize: '14px',
+  },
+  resetForm: {
+    display: 'flex',
+    gap: '8px',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+  },
+  resetInput: {
+    padding: '8px 10px',
+    borderRadius: '8px',
+    border: '1px solid #ddd',
+    fontSize: '14px',
+  },
+  resetCodeBox: {
+    marginTop: '14px',
+    padding: '14px',
+    borderRadius: '10px',
+    backgroundColor: '#f0eeff',
+    color: '#1a1a2e',
+  },
+  resetCode: {
+    fontSize: '26px',
+    fontWeight: 'bold',
+    letterSpacing: '4px',
+    color: '#6353f7',
   },
   noticeBox: {
     backgroundColor: '#fef3c7',
