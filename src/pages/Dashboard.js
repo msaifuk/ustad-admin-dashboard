@@ -24,6 +24,9 @@ export default function Dashboard({ onLogout }) {
   const [resetPhone, setResetPhone] = useState('');
   const [resetResult, setResetResult] = useState(null); // { code, name, role, expiresInMinutes }
   const [resetBusy, setResetBusy] = useState(false);
+  const [services, setServices] = useState(null); // null = server has no services admin yet
+  const [trades, setTrades] = useState([]);
+  const [newService, setNewService] = useState({ name: '', category: '', fixed_price: '', duration_minutes: '60', description: '' });
 
   useEffect(() => {
     fetchData();
@@ -32,12 +35,13 @@ export default function Dashboard({ onLogout }) {
   const fetchData = async () => {
     setError('');
     try {
-      const [bookingsRes, workersRes, customersRes, commissionsRes] = await Promise.all([
+      const [bookingsRes, workersRes, customersRes, commissionsRes, servicesRes] = await Promise.all([
         api.get('/admin/bookings'),
         api.get('/admin/workers'),
         api.get('/admin/customers'),
         // Commissions are extra: if they fail, the rest of the dashboard still loads.
         api.get('/admin/commissions').catch(() => null),
+        api.get('/admin/services').catch(() => null),
       ]);
 
       const allBookings = bookingsRes.data.bookings;
@@ -64,6 +68,13 @@ export default function Dashboard({ onLogout }) {
       setWorkers(allWorkers);
       const cd = commissionsRes && commissionsRes.data;
       setCommissions(cd && cd.totals && Array.isArray(cd.workers) ? cd : null);
+      const sd = servicesRes && servicesRes.data;
+      if (sd && Array.isArray(sd.services)) {
+        setServices(sd.services);
+        setTrades(sd.trades || []);
+      } else {
+        setServices(null);
+      }
     } catch (error) {
       // A 401 is handled globally in api.js (sends the user back to login).
       if (error.response?.status !== 401) {
@@ -206,6 +217,64 @@ export default function Dashboard({ onLogout }) {
       }
     } finally {
       setResetBusy(false);
+    }
+  };
+
+  // ---- Services and prices ----
+  const saveService = async (s, changes, doneMsg) => {
+    setBusyId('svc' + s.id); setError(''); setNotice('');
+    try {
+      await api.put(`/admin/services/${s.id}`, changes);
+      setNotice(doneMsg);
+      await fetchData();
+    } catch (err) {
+      if (err.response?.status !== 401) setError(err.response?.data?.message || 'Could not save the service.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const changePrice = (s) => {
+    const v = window.prompt(`New price for "${s.name}" (PKR). Bookings already made keep their old price.`, String(Number(s.fixed_price)));
+    if (v === null) return;
+    if (!/^\d{1,7}(\.\d{1,2})?$/.test(v.trim()) || Number(v) <= 0) { setNotice(''); setError('Enter the price as a number, for example 1500.'); return; }
+    saveService(s, { fixed_price: v.trim() }, `${s.name}: price is now PKR ${Number(v).toLocaleString()}.`);
+  };
+
+  const editService = (s) => {
+    const name = window.prompt('Service name:', s.name);
+    if (name === null) return;
+    const description = window.prompt('Short description (optional):', s.description || '');
+    if (description === null) return;
+    const minutes = window.prompt('How long it usually takes (minutes):', String(s.duration_minutes || 60));
+    if (minutes === null) return;
+    if (!/^\d{1,4}$/.test(minutes.trim())) { setNotice(''); setError('Minutes must be a whole number, for example 60.'); return; }
+    saveService(s, { name, description, duration_minutes: Number(minutes) }, `${name.trim()} updated.`);
+  };
+
+  const toggleService = (s) => {
+    if (s.is_active && !window.confirm(`Hide "${s.name}"? Customers will no longer see or book it. Past bookings are kept.`)) return;
+    saveService(s, { is_active: !s.is_active }, s.is_active ? `${s.name} is hidden.` : `${s.name} is visible again.`);
+  };
+
+  const addService = async (e) => {
+    e.preventDefault();
+    setError(''); setNotice('');
+    const n = newService;
+    if (!n.name.trim() || !n.category || !n.fixed_price) { setError('Fill in name, category and price.'); return; }
+    setBusyId('svc-new');
+    try {
+      await api.post('/admin/services', {
+        name: n.name, category: n.category, fixed_price: String(n.fixed_price).trim(),
+        duration_minutes: Number(n.duration_minutes), description: n.description,
+      });
+      setNotice(`${n.name.trim()} added.`);
+      setNewService({ name: '', category: '', fixed_price: '', duration_minutes: '60', description: '' });
+      await fetchData();
+    } catch (err) {
+      if (err.response?.status !== 401) setError(err.response?.data?.message || 'Could not add the service.');
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -528,6 +597,79 @@ export default function Dashboard({ onLogout }) {
                 </tbody>
               </table>
             )}
+          </div>
+        )}
+
+        {/* Services and prices customers can book */}
+        {services && (
+          <div style={styles.card}>
+            <h2 style={styles.cardTitle}>🧰 Services and prices</h2>
+            <p style={styles.subNote}>
+              Customers see these in the app. Jobs go to workers whose trade matches the category.
+              Changing a price only affects new bookings. Hide a service instead of deleting it.
+            </p>
+            <table style={styles.table}>
+              <thead>
+                <tr style={styles.tableHeader}>
+                  <th style={styles.th}>Service</th>
+                  <th style={styles.th}>Category</th>
+                  <th style={styles.th}>Price</th>
+                  <th style={styles.th}>Time</th>
+                  <th style={styles.th}>Bookings</th>
+                  <th style={styles.th}>Status</th>
+                  <th style={styles.th}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {services.map((s) => {
+                  const busy = busyId === 'svc' + s.id;
+                  return (
+                    <tr key={s.id} style={{ ...styles.tableRow, opacity: s.is_active ? 1 : 0.55 }}>
+                      <td style={styles.td}>
+                        <div>{s.name}</div>
+                        {s.description && <div style={styles.muted}>{s.description}</div>}
+                      </td>
+                      <td style={styles.td}>{s.category}</td>
+                      <td style={styles.td}>{pkr(s.fixed_price)}</td>
+                      <td style={styles.td}>{s.duration_minutes} min</td>
+                      <td style={styles.td}>{s.bookings}</td>
+                      <td style={styles.td}>
+                        <span style={{ ...styles.badge,
+                          backgroundColor: s.is_active ? '#10b98120' : '#9ca3af30',
+                          color: s.is_active ? '#10b981' : '#6b7280' }}>
+                          {s.is_active ? 'Visible' : 'Hidden'}
+                        </span>
+                      </td>
+                      <td style={styles.td}>
+                        <div style={styles.actionRow}>
+                          <button disabled={busy} style={styles.verifyBtn} onClick={() => changePrice(s)}>Price</button>
+                          <button disabled={busy} style={styles.ghostBtn} onClick={() => editService(s)}>Edit</button>
+                          <button disabled={busy} style={s.is_active ? styles.dangerBtn : styles.ghostBtn}
+                            onClick={() => toggleService(s)}>{s.is_active ? 'Hide' : 'Show'}</button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+
+            <form onSubmit={addService} style={{ ...styles.resetForm, marginTop: '16px' }}>
+              <input placeholder="New service name" value={newService.name} style={{ ...styles.resetInput, flex: 2 }}
+                onChange={(e) => setNewService({ ...newService, name: e.target.value })} />
+              <select value={newService.category} style={styles.resetInput}
+                onChange={(e) => setNewService({ ...newService, category: e.target.value })}>
+                <option value="">Category…</option>
+                {trades.map((t) => <option key={t} value={t}>{t}</option>)}
+              </select>
+              <input placeholder="Price PKR" value={newService.fixed_price} style={{ ...styles.resetInput, width: '100px' }}
+                onChange={(e) => setNewService({ ...newService, fixed_price: e.target.value })} />
+              <input placeholder="Minutes" value={newService.duration_minutes} style={{ ...styles.resetInput, width: '80px' }}
+                onChange={(e) => setNewService({ ...newService, duration_minutes: e.target.value })} />
+              <input placeholder="Description (optional)" value={newService.description} style={{ ...styles.resetInput, flex: 2 }}
+                onChange={(e) => setNewService({ ...newService, description: e.target.value })} />
+              <button type="submit" disabled={busyId === 'svc-new'} style={styles.verifyBtn}>Add service</button>
+            </form>
           </div>
         )}
 
