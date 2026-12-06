@@ -25,6 +25,9 @@ export default function Dashboard({ onLogout }) {
   const [resetResult, setResetResult] = useState(null); // { code, name, role, expiresInMinutes }
   const [resetBusy, setResetBusy] = useState(false);
   const [services, setServices] = useState(null); // null = server has no services admin yet
+  const [docsFor, setDocsFor] = useState(null);     // worker whose ID photos are open
+  const [docImages, setDocImages] = useState([]);   // [{ kind, url, uploaded_at }]
+  const [docsLoading, setDocsLoading] = useState(false);
   const [trades, setTrades] = useState([]);
   const [newService, setNewService] = useState({ name: '', category: '', fixed_price: '', duration_minutes: '60', description: '' });
 
@@ -217,6 +220,32 @@ export default function Dashboard({ onLogout }) {
       }
     } finally {
       setResetBusy(false);
+    }
+  };
+
+  // ---- Worker ID photos (admin-only; fetched with the admin token, shown as local blob URLs) ----
+  const DOC_LABELS = { cnic_front: 'CNIC front', cnic_back: 'CNIC back', selfie: 'Selfie' };
+  const closeDocs = () => {
+    docImages.forEach((d) => d.url && URL.revokeObjectURL(d.url));
+    setDocImages([]);
+    setDocsFor(null);
+  };
+  const openDocs = async (worker) => {
+    closeDocs();
+    setDocsFor(worker);
+    setError('');
+    setDocsLoading(true);
+    try {
+      const list = await api.get(`/admin/workers/${worker.id}/documents`);
+      const images = await Promise.all(list.data.documents.map(async (d) => {
+        const img = await api.get(`/admin/documents/${d.id}`, { responseType: 'blob', timeout: 30000 });
+        return { kind: d.kind, uploaded_at: d.uploaded_at, url: URL.createObjectURL(img.data) };
+      }));
+      setDocImages(images);
+    } catch (err) {
+      if (err.response?.status !== 401) setError('Could not load the ID photos.');
+    } finally {
+      setDocsLoading(false);
     }
   };
 
@@ -430,6 +459,11 @@ export default function Dashboard({ onLogout }) {
                         {worker.phone}
                         {worker.cnic_last4 ? ` · CNIC ending ${worker.cnic_last4}` : ''}
                       </div>
+                      {worker.documents !== undefined && (
+                        <button style={styles.linkBtn} onClick={() => openDocs(worker)}>
+                          🪪 ID photos {worker.documents}/3
+                        </button>
+                      )}
                     </td>
                     <td style={styles.td}>{worker.trade}</td>
                     <td style={styles.td}>
@@ -487,6 +521,43 @@ export default function Dashboard({ onLogout }) {
             </tbody>
           </table>
         </div>
+
+        {/* ID photos of one worker */}
+        {docsFor && (
+          <div style={styles.card}>
+            <div style={styles.historyHead}>
+              <h2 style={{ ...styles.cardTitle, marginBottom: 0 }}>ID photos: {docsFor.name}</h2>
+              <button style={styles.ghostBtn} onClick={closeDocs}>Close</button>
+            </div>
+            <p style={styles.subNote}>
+              Check the CNIC photos are clear and the selfie matches the CNIC photo
+              {docsFor.cnic_last4 ? ` and the number ends in ${docsFor.cnic_last4}` : ''}. Then use Verify in the Workers table.
+              These photos are private: never download or share them.
+            </p>
+            {!docsLoading && docImages.length === 0 ? (
+              <p style={styles.subNote}>This worker has not uploaded any photos yet.</p>
+            ) : (
+              <div style={styles.docGrid}>
+                {['cnic_front', 'cnic_back', 'selfie'].map((k) => {
+                  const d = docImages.find((x) => x.kind === k);
+                  return (
+                    <div key={k} style={styles.docCell}>
+                      <div style={styles.docLabel}>{DOC_LABELS[k]}</div>
+                      {d ? (
+                        <a href={d.url} target="_blank" rel="noreferrer">
+                          <img src={d.url} alt={DOC_LABELS[k]} style={styles.docImg} />
+                        </a>
+                      ) : (
+                        <div style={styles.docMissing}>{docsLoading ? 'Loading…' : 'Not uploaded'}</div>
+                      )}
+                      {d && <div style={styles.muted}>{new Date(d.uploaded_at).toLocaleString()}</div>}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Commissions: what workers owe Ustad on cash jobs */}
         {commissions && (
@@ -818,6 +889,46 @@ const styles = {
     borderRadius: '8px',
     marginBottom: '16px',
     fontSize: '14px',
+  },
+  linkBtn: {
+    background: 'none',
+    border: 'none',
+    padding: 0,
+    marginTop: '4px',
+    color: '#6353f7',
+    cursor: 'pointer',
+    fontSize: '12px',
+  },
+  docGrid: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(3, 1fr)',
+    gap: '16px',
+  },
+  docCell: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '6px',
+  },
+  docLabel: {
+    fontWeight: 600,
+    fontSize: '14px',
+  },
+  docImg: {
+    display: 'block',
+    width: '100%',
+    height: '220px',
+    objectFit: 'contain',
+    backgroundColor: '#f3f4f6',
+    borderRadius: '8px',
+  },
+  docMissing: {
+    height: '220px',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#f3f4f6',
+    borderRadius: '8px',
+    color: '#9ca3af',
   },
   resetForm: {
     display: 'flex',
