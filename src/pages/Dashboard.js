@@ -29,7 +29,11 @@ export default function Dashboard({ onLogout }) {
   const [docImages, setDocImages] = useState([]);   // [{ kind, url, uploaded_at }]
   const [docsLoading, setDocsLoading] = useState(false);
   const [trades, setTrades] = useState([]);
+  const [reviews, setReviews] = useState(null); // null = server has no reviews admin yet
+  const [reviewFilter, setReviewFilter] = useState('written');
   const [newService, setNewService] = useState({ name: '', category: '', fixed_price: '', duration_minutes: '60', description: '' });
+
+  useEffect(() => { loadReviews(reviewFilter); }, [reviewFilter]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     fetchData();
@@ -67,6 +71,7 @@ export default function Dashboard({ onLogout }) {
         ).length,
       });
 
+      loadReviews(reviewFilter);
       setBookings(allBookings.slice(0, 10));
       setWorkers(allWorkers);
       const cd = commissionsRes && commissionsRes.data;
@@ -250,6 +255,31 @@ export default function Dashboard({ onLogout }) {
   };
 
   // ---- Services and prices ----
+  // Reviews customers wrote. Hiding removes the text from the apps; the stars still count.
+  const loadReviews = async (filter) => {
+    try {
+      const res = await api.get('/admin/reviews', { params: { filter } });
+      setReviews(Array.isArray(res.data.reviews) ? res.data.reviews : null);
+    } catch (err) {
+      if (err.response?.status === 404) setReviews(null);
+    }
+  };
+
+  const toggleReview = async (r) => {
+    const hide = !r.hidden;
+    if (hide && !window.confirm(`Hide this review of ${r.worker_name}? The stars still count, but nobody will see the text.`)) return;
+    setBusyId('rev' + r.id); setError(''); setNotice('');
+    try {
+      await api.put(`/admin/reviews/${r.id}`, { hidden: hide });
+      setNotice(hide ? 'Review hidden.' : 'Review visible again.');
+      await loadReviews(reviewFilter);
+    } catch (err) {
+      if (err.response?.status !== 401) setError(err.response?.data?.message || 'Could not change the review.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const saveService = async (s, changes, doneMsg) => {
     setBusyId('svc' + s.id); setError(''); setNotice('');
     try {
@@ -741,6 +771,61 @@ export default function Dashboard({ onLogout }) {
                 onChange={(e) => setNewService({ ...newService, description: e.target.value })} />
               <button type="submit" disabled={busyId === 'svc-new'} style={styles.verifyBtn}>Add service</button>
             </form>
+          </div>
+        )}
+
+        {/* Customer reviews */}
+        {reviews && (
+          <div style={styles.card}>
+            <h2 style={styles.cardTitle}>⭐ Reviews</h2>
+            <p style={styles.subNote}>
+              What customers wrote after a job. Hide abusive or personal text (phone numbers, insults):
+              the stars still count towards the worker's rating, only the words disappear from the apps.
+            </p>
+            <div style={{ ...styles.actionRow, marginBottom: '12px' }}>
+              {[['written', 'With text'], ['low', '1–2 stars'], ['hidden', 'Hidden'], ['all', 'All']].map(([k, label]) => (
+                <button key={k} onClick={() => setReviewFilter(k)}
+                  style={reviewFilter === k ? styles.verifyBtn : styles.ghostBtn}>{label}</button>
+              ))}
+            </div>
+            {reviews.length === 0 ? (
+              <p style={styles.muted}>No reviews here yet.</p>
+            ) : (
+              <table style={styles.table}>
+                <thead>
+                  <tr style={styles.tableHeader}>
+                    <th style={styles.th}>Stars</th>
+                    <th style={styles.th}>Review</th>
+                    <th style={styles.th}>Worker</th>
+                    <th style={styles.th}>Customer</th>
+                    <th style={styles.th}>Booking</th>
+                    <th style={styles.th}>Date</th>
+                    <th style={styles.th}></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reviews.map((r) => (
+                    <tr key={r.id} style={{ ...styles.tableRow, opacity: r.hidden ? 0.55 : 1 }}>
+                      <td style={{ ...styles.td, color: '#f59e0b', whiteSpace: 'nowrap' }}>{'★'.repeat(r.rating)}<span style={{ color: '#ddd' }}>{'★'.repeat(5 - r.rating)}</span></td>
+                      <td style={{ ...styles.td, maxWidth: '360px' }}>
+                        {r.review ? <span style={r.hidden ? { textDecoration: 'line-through' } : null}>{r.review}</span> : <span style={styles.muted}>(no text)</span>}
+                        {r.hidden && <div style={styles.muted}>Hidden from the apps</div>}
+                      </td>
+                      <td style={styles.td}>{r.worker_name}<div style={styles.muted}>{r.worker_trade}</div></td>
+                      <td style={styles.td}>{r.customer_name || '-'}</td>
+                      <td style={styles.td}>#{r.booking_id}</td>
+                      <td style={styles.td}>{new Date(r.created_at).toLocaleDateString()}</td>
+                      <td style={styles.td}>
+                        {r.review && (
+                          <button disabled={busyId === 'rev' + r.id} style={r.hidden ? styles.ghostBtn : styles.dangerBtn}
+                            onClick={() => toggleReview(r)}>{r.hidden ? 'Show' : 'Hide'}</button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         )}
 
