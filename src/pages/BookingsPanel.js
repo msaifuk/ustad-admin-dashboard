@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import api from '../utils/api';
 
 const STATUS = {
+  bidding: ['Waiting for offers', '#e8730c'],
   scheduled: ['Scheduled', '#6353f7'], pending: ['Waiting for worker', '#b45309'], accepted: ['Accepted', '#2563eb'],
   on_the_way: ['On the way', '#7c3aed'], arrived: ['Arrived', '#0e7490'], in_progress: ['In progress', '#c2410c'],
   completed: ['Completed', '#047857'], cancelled: ['Cancelled', '#b91c1c'],
@@ -20,7 +21,7 @@ const Badge = ({ status }) => {
 };
 
 function toCsv(rows) {
-  const cols = ['id', 'status', 'created_at', 'customer_name', 'customer_phone', 'worker_name', 'service_name', 'trade', 'amount', 'discount', 'promo_code', 'address', 'cancel_reason', 'rating'];
+  const cols = ['id', 'status', 'kind', 'description', 'budget', 'created_at', 'customer_name', 'customer_phone', 'worker_name', 'service_name', 'trade', 'amount', 'discount', 'promo_code', 'address', 'cancel_reason', 'rating'];
   const esc = (v) => { const x = v == null ? '' : String(v); return /[",\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x; };
   return [cols.join(','), ...rows.map((r) => cols.map((c) => esc(r[c])).join(','))].join('\n');
 }
@@ -123,7 +124,7 @@ export default function BookingsPanel({ onNotice, onError }) {
                       <td style={s.td}>#{r.id}</td>
                       <td style={s.td}>{when(r.created_at)}{r.scheduled_for ? <div style={s.small}>for {when(r.scheduled_for)}</div> : null}</td>
                       <td style={s.td}>{r.customer_name}<div style={s.small}>{r.customer_phone}</div></td>
-                      <td style={s.td}>{r.service_name}<div style={s.small}>{r.trade}</div></td>
+                      <td style={s.td}>{r.kind === 'custom' ? 'Custom job' : r.service_name}<div style={s.small}>{r.trade}</div>{r.kind === 'custom' && r.description ? <div style={s.small} title={r.description}>{String(r.description).slice(0, 60)}</div> : null}</td>
                       <td style={s.td}>{r.worker_name || <span style={s.small}>none</span>}</td>
                       <td style={s.td}>{pkr(r.amount - (r.discount || 0))}{Number(r.discount) > 0 ? <div style={s.small}>{r.promo_code} −{pkr(r.discount)}</div> : null}</td>
                       <td style={s.td}><Badge status={r.status} />{r.rating ? <div style={s.small}>{'★'.repeat(r.rating)}</div> : null}</td>
@@ -153,7 +154,9 @@ export default function BookingsPanel({ onNotice, onError }) {
           {!b ? <div style={s.muted}>Loading…</div> : (
             <>
               <div style={{ marginBottom: 10 }}><Badge status={b.status} /> {b.cancelled_by ? <span style={s.small}>by {b.cancelled_by}{b.cancel_reason ? `: ${b.cancel_reason}` : ''}</span> : null}</div>
-              <Row k="Service" v={`${b.service_name} (${b.trade})`} />
+              <Row k="Service" v={`${b.kind === 'custom' ? 'Custom job' : b.service_name} (${b.trade})`} />
+              {b.kind === 'custom' && <Row k="Customer's description" v={b.description} />}
+              {b.kind === 'custom' && <Row k="Budget" v={`Rs ${Number(b.budget || 0).toLocaleString()}`} />}
               <Row k="Customer" v={`${b.customer_name} · ${b.customer_phone}`} />
               <Row k="Worker" v={b.worker_name ? `${b.worker_name} · ${b.worker_phone}` : 'none'} />
               {detail.declined_by.length > 0 && <Row k="Declined by" v={detail.declined_by.join(', ')} />}
@@ -181,7 +184,7 @@ export default function BookingsPanel({ onNotice, onError }) {
                   ))}
                 </div>
               )}
-              {['scheduled', 'pending', 'accepted', 'on_the_way', 'arrived', 'in_progress'].includes(b.status) && (
+              {['bidding', 'scheduled', 'pending', 'accepted', 'on_the_way', 'arrived', 'in_progress'].includes(b.status) && (
                 <button style={{ ...s.danger, marginTop: 16 }} onClick={cancel}>Cancel this booking</button>
               )}
             </>
