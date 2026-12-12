@@ -49,6 +49,17 @@ export default function Dashboard({ onLogout }) {
     fetchData();
   }, []);
 
+  // A worker asked to change trades: approve or reject.
+  const decideTrades = async (worker, decision) => {
+    if (!window.confirm(`${decision === 'approve' ? 'Approve' : 'Reject'} ${worker.name}: ${worker.requested_trades.join(', ')}?`)) return;
+    try {
+      await api.post(`/admin/trade-requests/${worker.request_id}/${decision}`);
+      fetchData();
+    } catch (e) {
+      alert(e.response?.data?.message || 'Could not save');
+    }
+  };
+
   const fetchData = async () => {
     setError('');
     try {
@@ -618,7 +629,17 @@ export default function Dashboard({ onLogout }) {
                         </button>
                       )}
                     </td>
-                    <td style={styles.td}>{worker.trade}</td>
+                    <td style={styles.td}>
+                      <div>{(worker.trades || [worker.trade]).join(', ')}</div>
+                      {worker.chosen_services > 0 && <div style={styles.muted}>{worker.chosen_services} chosen services</div>}
+                      {worker.requested_trades && (
+                        <div style={{ marginTop: 6, padding: 6, background: '#fffbeb', borderRadius: 6 }}>
+                          <div style={styles.muted}>Wants: <b>{worker.requested_trades.join(', ')}</b></div>
+                          <button disabled={busy} style={styles.verifyBtn} onClick={() => decideTrades(worker, 'approve')}>Approve</button>{' '}
+                          <button disabled={busy} style={styles.ghostBtn} onClick={() => decideTrades(worker, 'reject')}>Reject</button>
+                        </div>
+                      )}
+                    </td>
                     <td style={styles.td}>
                       <span style={styles.levelBadge}>{worker.level}</span>
                     </td>
